@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "alphaca-slack-actions",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-07",
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "alphaca-slack-actions",
+      "database_id": "SET_AFTER_CREATING_D1",
+      "migrations_dir": "migrations"
+    }
+  ]
+}
