@@ -10,6 +10,8 @@ Multica는 사용자가 직접 만든 Slack app을 사용합니다. 연결하면
 
 Slack app 하나는 Multica 에이전트 하나에 대응합니다. 여러 에이전트를 연결하려면 에이전트마다 별도의 app을 만드세요.
 
+외부 Slack 제안 알림 Worker가 PDF를 채널에 올리는 경우에는 Worker Secret `SLACK_BOT_TOKEN`에도 `files:write` 권한이 있는 Bot User OAuth Token을 설정하고 Bot을 대상 채널에 초대해야 합니다. Incoming Webhook은 버튼 메시지를 보내고, 파일 공유는 Bot token으로 처리합니다.
+
 ## 시작하기 전에
 
 연결은 워크스페이스 owner 또는 admin이 완료해야 하며 마지막에 두 자격 증명을 Multica에 입력합니다.
@@ -53,6 +55,7 @@ oauth_config:
       - app_mentions:read
       - channels:history
       - files:read
+      - files:write
       - groups:history
       - im:history
       - mpim:history

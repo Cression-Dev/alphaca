@@ -30,6 +30,7 @@ const PROJECTS = Object.freeze({
 
 const GITHUB_API = "https://api.github.com";
 const MAX_BODY_BYTES = 64 * 1024;
+const MAX_PDF_BYTES = 20 * 1024 * 1024;
 const SLACK_TIMESTAMP_TOLERANCE_SECONDS = 5 * 60;
 
 export default {
@@ -79,8 +80,9 @@ async function notifyProposal(request, env) {
     return json({ error: "missing_proposal_fields" }, 400);
   }
   const webhook = env[project.webhook];
+  const botToken = env.SLACK_BOT_TOKEN;
   const channelId = env[project.channel];
-  if (!webhook || !channelId) return json({ error: "project_slack_not_configured" }, 503);
+  if (!webhook || !botToken || !channelId) return json({ error: "project_slack_not_configured" }, 503);
 
   const now = Math.floor(Date.now() / 1000);
   let proposal = await env.DB.prepare(
@@ -112,6 +114,13 @@ async function notifyProposal(request, env) {
   }
 
   try {
+    if (!proposal.slack_file_id) {
+      const file = await uploadProposalPdf(env, project, proposal, botToken, channelId);
+      proposal.slack_file_id = file.id;
+      await env.DB.prepare(
+        "UPDATE proposals SET slack_file_id = ?1, updated_at = ?2 WHERE id = ?3",
+      ).bind(file.id, Math.floor(Date.now() / 1000), proposal.id).run();
+    }
     await postProposalToSlack(env, project, proposal, webhook);
     await env.DB.prepare(
       "UPDATE proposals SET status = 'open', updated_at = ?1 WHERE id = ?2 AND status IN ('notifying', 'notification_failed')",
@@ -123,6 +132,93 @@ async function notifyProposal(request, env) {
     ).bind(now, proposal.id).run();
     return json({ error: "slack_delivery_failed" }, 502);
   }
+}
+
+async function uploadProposalPdf(env, project, proposal, botToken, channelId) {
+  const pdfUrl = new URL(proposal.pdf_url);
+  const allowedHosts = new Set((env.SLACK_PDF_ALLOWED_HOSTS || "")
+    .split(/[\s,]+/).map((host) => host.trim().toLowerCase()).filter(Boolean));
+  if (!allowedHosts.has(pdfUrl.hostname.toLowerCase()) || pdfUrl.username || pdfUrl.password) {
+    throw new Error("proposal PDF host is not allowlisted");
+  }
+
+  const pdfResponse = await fetch(pdfUrl, { redirect: "manual" });
+  if (!pdfResponse.ok || pdfResponse.status >= 300) throw new Error("proposal PDF download failed");
+  const declaredLength = Number(pdfResponse.headers.get("content-length") || 0);
+  if (declaredLength > MAX_PDF_BYTES) throw new Error("proposal PDF is too large");
+  const bytes = await readBytesUpTo(pdfResponse, MAX_PDF_BYTES);
+  if (bytes.length < 5 || bytes.length > MAX_PDF_BYTES || new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-") {
+    throw new Error("proposal PDF is invalid or too large");
+  }
+
+  const filename = `${safeFilename(proposal.title)}.pdf`;
+  const uploadUrlResponse = await slackApi(botToken, "files.getUploadURLExternal", {
+    filename,
+    length: bytes.length,
+  });
+  const uploadUrl = new URL(uploadUrlResponse.upload_url);
+  if (uploadUrl.protocol !== "https:" || uploadUrl.hostname !== "files.slack.com") {
+    throw new Error("Slack returned an invalid upload URL");
+  }
+  const bytesResponse = await fetch(uploadUrl, {
+    method: "POST",
+    headers: { "content-type": "application/octet-stream" },
+    body: bytes,
+  });
+  if (!bytesResponse.ok) throw new Error("Slack PDF transfer failed");
+
+  const completion = await slackApi(botToken, "files.completeUploadExternal", {
+    files: [{ id: uploadUrlResponse.file_id, title: proposal.title }],
+    channel_id: channelId,
+    initial_comment: `제안 PDF · ${project.label}: ${proposal.title}`,
+  });
+  const file = completion.files?.find((item) => item.id === uploadUrlResponse.file_id);
+  if (!file?.id) throw new Error("Slack did not confirm the uploaded PDF");
+  return file;
+}
+
+async function slackApi(botToken, method, params) {
+  const response = await fetch(`https://slack.com/api/${method}`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${botToken}`,
+      "content-type": "application/json; charset=utf-8",
+    },
+    body: JSON.stringify(params),
+  });
+  if (!response.ok) throw new Error(`Slack ${method} request failed`);
+  const result = await response.json();
+  if (!result.ok) throw new Error(`Slack ${method} rejected the request`);
+  return result;
+}
+
+function safeFilename(value) {
+  const cleaned = String(value).normalize("NFKC").replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 100);
+  return cleaned || "proposal";
+}
+
+async function readBytesUpTo(response, maxBytes) {
+  if (!response.body) throw new Error("proposal PDF response has no body");
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      throw new Error("proposal PDF is too large");
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
 }
 
 async function postProposalToSlack(env, project, proposal, webhook) {

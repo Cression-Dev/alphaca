@@ -39,11 +39,13 @@ Set the following as **Worker secrets** in Cloudflare, never in this repository 
 - `SLACK_APPROVER_USER_IDS`: comma-separated Slack member IDs allowed to request review, merge, and rollback.
 - `SLACK_CHANNEL_LAWYER`, `SLACK_CHANNEL_LAWMAIN`, `SLACK_CHANNEL_FACE`: expected channel IDs; the Worker rejects clicks from other channels.
 - `SLACK_WEBHOOK_LAWYER`, `SLACK_WEBHOOK_LAWMAIN`, `SLACK_WEBHOOK_FACE`: incoming webhook URLs for their corresponding project channels.
+- `SLACK_BOT_TOKEN`: Bot User OAuth token (`xoxb-`) with `files:write`; the bot must be a member of each target channel. Store it as a Worker secret. Incoming webhooks continue to post the interactive proposal message.
+- `SLACK_PDF_ALLOWED_HOSTS`: comma- or whitespace-separated exact hostnames allowed for downloading proposal PDFs, for example the host serving the attachment download links. Do not include schemes, paths, or wildcards.
 - `GITHUB_APP_ID`, `GITHUB_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY`: the GitHub App identity and PEM. The Worker requests short-lived installation tokens scoped to one repository and to the permissions needed for the action.
 - `ENABLE_MERGE_DEPLOY_LAWYER`, `ENABLE_MERGE_DEPLOY_LAWMAIN`, `ENABLE_MERGE_DEPLOY_FACE`: set to `true` only after verifying that merging to the configured base branch runs the intended deployment workflow.
 - `ROLLBACK_WORKFLOW_LAWYER` / `ROLLBACK_REF_LAWYER`, and corresponding `LAWMAIN` / `FACE` values: workflow file or ID plus ref. Only set after the workflow is configured to accept `commit_sha` and `pr_number` and has been verified.
 
-The three GitHub repositories do not currently have a uniform deployment/rollback setup. Leave merge/deploy or rollback disabled for any project whose workflow has not been checked.
+The three GitHub repositories do not currently have a uniform deployment/rollback setup. Leave merge/deploy or rollback disabled for any project whose workflow has not been checked. Apply `0002_proposal_slack_file.sql` before deploying this version.
 
 ## Proposal notification API
 
@@ -65,7 +67,7 @@ The three GitHub repositories do not currently have a uniform deployment/rollbac
 }
 ```
 
-The PR URL is generated from the fixed repository map and PR number. The worker requires public HTTPS image/PDF links for Slack previews. Duplicate idempotency keys do not post duplicate messages.
+The PR URL is generated from the fixed repository map and PR number. The worker downloads the PDF only from an HTTPS host listed in `SLACK_PDF_ALLOWED_HOSTS` (exact host match, redirects rejected), verifies the PDF signature and a 20 MiB size limit, then shares it into the project channel using Slack's external upload flow. The Slack file ID is saved in D1 so retries after a later notification failure do not upload the PDF again. Duplicate idempotency keys do not post duplicate proposal messages.
 
 ## Deployment blockers to resolve
 

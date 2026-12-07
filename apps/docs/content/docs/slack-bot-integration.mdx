@@ -10,6 +10,8 @@ Multica uses your own Slack app. Once connected, team members can DM the Bot or 
 
 One Slack app maps to one Multica agent. To connect several agents, create a separate app for each.
 
+If an external Slack proposal-notification Worker needs to upload PDFs to a channel, also give its `SLACK_BOT_TOKEN` Worker secret a Bot User OAuth Token with `files:write`, and invite the Bot to the target channel. The incoming webhook posts the interactive message; the Bot token shares the file.
+
 ## Before you start
 
 The connection must be completed by a workspace owner or admin, and ends with two credentials pasted into Multica:
@@ -53,6 +55,7 @@ oauth_config:
       - app_mentions:read
       - channels:history
       - files:read
+      - files:write
       - groups:history
       - im:history
       - mpim:history
